@@ -1,0 +1,28 @@
+workflows:
+  echo-lab-ios:
+    name: Echo Lab iOS unsigned build
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Generate Xcode project
+        script: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+      - name: Build unsigned iOS app
+        script: |
+          set -euo pipefail
+          xcodebuild -project EchoLab.xcodeproj -scheme EchoLab -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package unsigned IPA
+        script: |
+          set -euo pipefail
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/EchoLab.app dist/Payload/
+          cd dist
+          zip -qry EchoLab.ipa Payload
+    artifacts:
+      - dist/EchoLab.ipa
