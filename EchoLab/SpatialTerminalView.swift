@@ -3,6 +3,7 @@ import ARKit
 import SceneKit
 import UIKit
 import simd
+import AudioToolbox
 
 struct SpatialTerminalView: View {
     @Environment(\.dismiss) private var dismiss
@@ -32,12 +33,16 @@ struct SpatialTerminalView: View {
                     .background(Color.cyan)
                     .foregroundColor(.black)
                     .cornerRadius(8)
-                Button(held ? "RELEASE" : "GRAB") { action = held ? "RELEASE" : "GRAB"; command += 1 }
-                    .frame(maxWidth: .infinity)
-                    .padding(16)
-                    .background(Color.cyan)
-                    .foregroundColor(.black)
-                    .cornerRadius(8)
+                Button { action = held ? "RELEASE" : "GRAB"; command += 1 } label: {
+                    Text(held ? "RELEASE" : "GRAB")
+                        .frame(maxWidth: .infinity)
+                        .padding(16)
+                        .background(Color.cyan)
+                        .foregroundColor(.black)
+                        .cornerRadius(8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
                 HStack {
                     Button("SAVE WORLD") { action = "SAVE"; command += 1 }
                     Button("RESTORE WORLD") { action = "RESTORE"; command += 1 }
@@ -107,6 +112,7 @@ struct TerminalARView: UIViewRepresentable {
         let panel = SCNNode(geometry: Self.panelGeometry(count: 0))
         panel.simdTransform = Self.uprightTransform(camera: frame.camera.transform)
         c.count = 0
+        c.active = false
         view.scene.rootNode.addChildNode(panel)
         c.panel = panel
         DispatchQueue.main.async { held = false; status = "PANEL PLACED // WORLD LOCK" }
@@ -127,13 +133,13 @@ struct TerminalARView: UIViewRepresentable {
         return simd_float4x4(columns: (SIMD4<Float>(right.x, right.y, right.z, 0), SIMD4<Float>(0, 1, 0, 0), SIMD4<Float>(forward.x, forward.y, forward.z, 0), p))
     }
 
-    static func panelGeometry(count: Int) -> SCNPlane {
+    static func panelGeometry(count: Int, active: Bool = false) -> SCNPlane {
         let plane = SCNPlane(width: 0.52, height: 0.30)
         let image = UIGraphicsImageRenderer(size: CGSize(width: 1040, height: 600)).image { ctx in
             let rect = CGRect(x: 0, y: 0, width: 1040, height: 600)
             UIColor(red: 0.025, green: 0.08, blue: 0.11, alpha: 1).setFill()
             ctx.fill(rect)
-            UIColor.cyan.setStroke()
+            (active ? UIColor.green : UIColor.cyan).setStroke()
             let border = UIBezierPath(rect: rect.insetBy(dx: 12, dy: 12))
             border.lineWidth = 5
             border.stroke()
@@ -144,11 +150,14 @@ struct TerminalARView: UIViewRepresentable {
                 ])
             }
             draw("ECHO POINT // EP-0001", 44, 48, 48, .cyan)
-            draw("SYSTEM ONLINE", 44, 180, 68, .green)
-            draw("SPATIAL TERMINAL", 44, 290, 44, .white)
-            UIColor.cyan.setFill()
-            UIBezierPath(roundedRect: CGRect(x: 44, y: 400, width: 952, height: 145), cornerRadius: 16).fill()
-            draw("RUN TEST // \(count)", 80, 440, 48, .black)
+            draw(active ? "SYSTEM ACTIVE" : "SYSTEM STANDBY", 44, 150, 60, active ? .green : .white)
+            draw("EVENTS // \(count)", 44, 265, 44, .white)
+            for (i, label) in ["ACTIVATE", "SIGNAL", "RESET"].enumerated() {
+                let x = CGFloat(44 + i * 324)
+                (active && i == 0 ? UIColor.green : UIColor.cyan).setFill()
+                UIBezierPath(roundedRect: CGRect(x: x, y: 400, width: 304, height: 145), cornerRadius: 16).fill()
+                draw(label, x + 20, 450, 38, .black)
+            }
         }
         let material = SCNMaterial()
         material.diffuse.contents = image
@@ -164,6 +173,7 @@ struct TerminalARView: UIViewRepresentable {
         var panel: SCNNode?
         weak var view: ARSCNView?
         var count = 0
+        var active = false
         var restoring = false
         var saving = false
         var pendingAnchor: ARAnchor?
@@ -171,6 +181,7 @@ struct TerminalARView: UIViewRepresentable {
         struct SavedWorld: Codable {
             let map: Data
             let count: Int
+            var active: Bool? = nil
         }
         var saveURL: URL {
             FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("echo-world.json")
@@ -190,6 +201,7 @@ struct TerminalARView: UIViewRepresentable {
             saving = true
             let transform = panel.simdWorldTransform
             let savedCount = count
+            let savedActive = active
             report("SAVING WORLD...")
             view.session.getCurrentWorldMap { map, error in
                 DispatchQueue.main.async {
@@ -199,7 +211,7 @@ struct TerminalARView: UIViewRepresentable {
                         map.anchors = map.anchors.filter { $0.name != Self.anchorName }
                         map.anchors.append(ARAnchor(name: Self.anchorName, transform: transform))
                         let data = try NSKeyedArchiver.archivedData(withRootObject: map, requiringSecureCoding: true)
-                        let payload = try JSONEncoder().encode(SavedWorld(map: data, count: savedCount))
+                        let payload = try JSONEncoder().encode(SavedWorld(map: data, count: savedCount, active: savedActive))
                         try payload.write(to: self.saveURL, options: [.atomic, .completeFileProtection])
                         self.report("WORLD SAVED // SAFE TO EXIT")
                     } catch { self.report("SAVE FAILED: " + error.localizedDescription) }
@@ -217,6 +229,7 @@ struct TerminalARView: UIViewRepresentable {
                 panel?.removeFromParentNode()
                 panel = nil
                 count = payload.count
+                active = payload.active ?? false
                 pendingAnchor = anchor
                 restoring = true
                 let config = ARWorldTrackingConfiguration()
@@ -229,10 +242,27 @@ struct TerminalARView: UIViewRepresentable {
         @objc func tap(_ gesture: UITapGestureRecognizer) {
             guard let view = view, let panel = panel,
                   let hit = view.hitTest(gesture.location(in: view), options: nil).first(where: { $0.node === panel }) else { return }
-            let p = hit.localCoordinates
-            guard abs(p.x) <= 0.238, p.y >= -0.1225, p.y <= -0.05 else { return }
-            count += 1
-            panel.geometry = TerminalARView.panelGeometry(count: count)
+            let uv = hit.textureCoordinates(withMappingChannel: 0)
+            let x = uv.x * 1040
+            let y = (1 - uv.y) * 600
+            guard y >= 400, y <= 545 else { return }
+            switch x {
+            case 44...348:
+                active = true
+                count += 1
+                report("TERMINAL ACTIVATED")
+            case 368...672:
+                count += 1
+                AudioServicesPlaySystemSound(1057)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                report("SIGNAL SENT")
+            case 692...996:
+                active = false
+                count = 0
+                report("TERMINAL RESET")
+            default: return
+            }
+            panel.geometry = TerminalARView.panelGeometry(count: count, active: active)
         }
         init(_ parent: TerminalARView) { self.parent = parent }
         func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
@@ -245,7 +275,7 @@ struct TerminalARView: UIViewRepresentable {
             DispatchQueue.main.async {
                 if self.restoring {
                     if message == "TRACKING READY", let anchor = self.pendingAnchor, let view = self.view {
-                        let node = SCNNode(geometry: TerminalARView.panelGeometry(count: self.count))
+                        let node = SCNNode(geometry: TerminalARView.panelGeometry(count: self.count, active: self.active))
                         node.simdTransform = anchor.transform
                         view.scene.rootNode.addChildNode(node)
                         self.panel = node
