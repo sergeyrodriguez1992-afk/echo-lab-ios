@@ -16,7 +16,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            Text("ECHO LAB // 0.0.6")
+            Text("ECHO LAB // 0.0.7")
                 .font(.system(.headline, design: .monospaced))
                 .foregroundColor(.cyan)
             Spacer()
