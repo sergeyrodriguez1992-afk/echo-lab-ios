@@ -16,7 +16,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            Text("ECHO LAB // 0.0.2")
+            Text("ECHO LAB // 0.0.3")
                 .font(.system(.headline, design: .monospaced))
                 .foregroundColor(.cyan)
             Spacer()
@@ -39,12 +39,20 @@ struct ContentView: View {
                     .cornerRadius(8)
             }
             .buttonStyle(.plain)
-            Button("ENTER AR") { showAR = true }
-                .font(.system(.headline, design: .monospaced))
-                .frame(maxWidth: .infinity)
-                .padding(18)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.cyan))
-                .foregroundColor(.cyan)
+            Button {
+                showAR = true
+            } label: {
+                Text("ENTER AR")
+                    .font(.system(.headline, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(18)
+                    .foregroundColor(.black)
+                    .background(Color.cyan)
+                    .cornerRadius(8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("enterAR")
             Spacer()
         }
         .fullScreenCover(isPresented: $showAR) { SpatialTerminalView() }
