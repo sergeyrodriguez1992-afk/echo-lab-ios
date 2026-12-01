@@ -12,10 +12,11 @@ struct EchoLabApp: App {
 
 struct ContentView: View {
     @State private var online = false
+    @State private var showAR = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            Text("ECHO LAB // 0.0.1")
+            Text("ECHO LAB // 0.0.2")
                 .font(.system(.headline, design: .monospaced))
                 .foregroundColor(.cyan)
             Spacer()
@@ -38,8 +39,15 @@ struct ContentView: View {
                     .cornerRadius(8)
             }
             .buttonStyle(.plain)
+            Button("ENTER AR") { showAR = true }
+                .font(.system(.headline, design: .monospaced))
+                .frame(maxWidth: .infinity)
+                .padding(18)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.cyan))
+                .foregroundColor(.cyan)
             Spacer()
         }
+        .fullScreenCover(isPresented: $showAR) { SpatialTerminalView() }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(Color.black.ignoresSafeArea())
