@@ -1,0 +1,25 @@
+name: EchoLab
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  EchoLab:
+    type: application
+    platform: iOS
+    sources:
+      - EchoLab
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.echopoint.echolab
+        MARKETING_VERSION: 0.0.1
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Echo Lab
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+schemes:
+  EchoLab:
+    build:
+      targets:
+        EchoLab: all
