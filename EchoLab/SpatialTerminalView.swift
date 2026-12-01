@@ -38,6 +38,12 @@ struct SpatialTerminalView: View {
                     .background(Color.cyan)
                     .foregroundColor(.black)
                     .cornerRadius(8)
+                HStack {
+                    Button("SAVE WORLD") { action = "SAVE"; command += 1 }
+                    Button("RESTORE WORLD") { action = "RESTORE"; command += 1 }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.blue)
             }
             .font(.system(.headline, design: .monospaced))
             .foregroundColor(.cyan)
@@ -75,6 +81,9 @@ struct TerminalARView: UIViewRepresentable {
         c.parent = self
         guard command != c.lastCommand else { return }
         c.lastCommand = command
+        if action == "SAVE" { c.save(); return }
+        if action == "RESTORE" { c.restore(); return }
+        guard !c.restoring else { return }
         guard let frame = view.session.currentFrame,
               case .normal = frame.camera.trackingState else {
             DispatchQueue.main.async { status = "TRACKING NOT READY - TRY AGAIN" }
@@ -155,6 +164,68 @@ struct TerminalARView: UIViewRepresentable {
         var panel: SCNNode?
         weak var view: ARSCNView?
         var count = 0
+        var restoring = false
+        var saving = false
+        var pendingAnchor: ARAnchor?
+        static let anchorName = "echo-terminal"
+        struct SavedWorld: Codable {
+            let map: Data
+            let count: Int
+        }
+        var saveURL: URL {
+            FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("echo-world.json")
+        }
+        func report(_ message: String) {
+            DispatchQueue.main.async { self.parent.status = message }
+        }
+        func save() {
+            guard !saving, !restoring, let view = view, let panel = panel, !parent.held,
+                  let frame = view.session.currentFrame,
+                  case .normal = frame.camera.trackingState else {
+                report("PLACE / RELEASE PANEL FIRST"); return
+            }
+            guard frame.worldMappingStatus == .mapped || frame.worldMappingStatus == .extending else {
+                report("SCAN ROOM MORE BEFORE SAVE"); return
+            }
+            saving = true
+            let transform = panel.simdWorldTransform
+            let savedCount = count
+            report("SAVING WORLD...")
+            view.session.getCurrentWorldMap { map, error in
+                DispatchQueue.main.async {
+                    defer { self.saving = false }
+                    guard let map = map else { self.report(error?.localizedDescription ?? "MAP SAVE FAILED"); return }
+                    do {
+                        map.anchors = map.anchors.filter { $0.name != Self.anchorName }
+                        map.anchors.append(ARAnchor(name: Self.anchorName, transform: transform))
+                        let data = try NSKeyedArchiver.archivedData(withRootObject: map, requiringSecureCoding: true)
+                        let payload = try JSONEncoder().encode(SavedWorld(map: data, count: savedCount))
+                        try payload.write(to: self.saveURL, options: [.atomic, .completeFileProtection])
+                        self.report("WORLD SAVED // SAFE TO EXIT")
+                    } catch { self.report("SAVE FAILED: " + error.localizedDescription) }
+                }
+            }
+        }
+        func restore() {
+            guard !saving, let view = view else { return }
+            do {
+                let payload = try JSONDecoder().decode(SavedWorld.self, from: Data(contentsOf: saveURL))
+                guard let map = try NSKeyedUnarchiver.unarchivedObject(ofClass: ARWorldMap.self, from: payload.map),
+                      let anchor = map.anchors.first(where: { $0.name == Self.anchorName }) else {
+                    report("INVALID SAVED WORLD"); return
+                }
+                panel?.removeFromParentNode()
+                panel = nil
+                count = payload.count
+                pendingAnchor = anchor
+                restoring = true
+                let config = ARWorldTrackingConfiguration()
+                config.worldAlignment = .gravity
+                config.initialWorldMap = map
+                view.session.run(config, options: [.resetTracking, .removeExistingAnchors])
+                DispatchQueue.main.async { self.parent.held = false; self.parent.status = "RELOCALIZING // SCAN ORIGINAL ROOM" }
+            } catch { report("RESTORE FAILED: " + error.localizedDescription) }
+        }
         @objc func tap(_ gesture: UITapGestureRecognizer) {
             guard let view = view, let panel = panel,
                   let hit = view.hitTest(gesture.location(in: view), options: nil).first(where: { $0.node === panel }) else { return }
@@ -172,6 +243,21 @@ struct TerminalARView: UIViewRepresentable {
             case .notAvailable: message = "TRACKING UNAVAILABLE"
             }
             DispatchQueue.main.async {
+                if self.restoring {
+                    if message == "TRACKING READY", let anchor = self.pendingAnchor, let view = self.view {
+                        let node = SCNNode(geometry: TerminalARView.panelGeometry(count: self.count))
+                        node.simdTransform = anchor.transform
+                        view.scene.rootNode.addChildNode(node)
+                        self.panel = node
+                        self.pendingAnchor = nil
+                        self.restoring = false
+                        self.parent.status = "WORLD RESTORED"
+                    } else {
+                        self.parent.status = "RELOCALIZING // SCAN ORIGINAL ROOM"
+                    }
+                    return
+                }
+                if self.saving { return }
                 self.parent.status = self.panel != nil && message == "TRACKING READY" ? "PANEL PLACED // WORLD LOCK" : message
             }
         }
