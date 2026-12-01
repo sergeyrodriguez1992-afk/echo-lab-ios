@@ -103,14 +103,14 @@ struct TerminalARView: UIViewRepresentable {
                 panel.position = SCNVector3(0, 0, -1)
             } else {
                 view.scene.rootNode.addChildNode(panel)
-                panel.simdWorldTransform = Self.uprightTransform(camera: camera.simdWorldTransform)
+                panel.simdWorldTransform = Self.facingTransform(camera: frame.camera.transform)
             }
             DispatchQueue.main.async { held = action == "GRAB"; status = action == "GRAB" ? "FOLLOW MODE" : "WORLD LOCK" }
             return
         }
         c.panel?.removeFromParentNode()
         let panel = SCNNode(geometry: Self.panelGeometry(count: 0))
-        panel.simdTransform = Self.uprightTransform(camera: frame.camera.transform)
+        panel.simdTransform = Self.facingTransform(camera: frame.camera.transform)
         c.count = 0
         c.active = false
         view.scene.rootNode.addChildNode(panel)
@@ -123,14 +123,11 @@ struct TerminalARView: UIViewRepresentable {
         view.session.delegate = nil
     }
 
-    static func uprightTransform(camera: simd_float4x4) -> simd_float4x4 {
-        let z = camera.columns.2
-        let flat = SIMD3<Float>(z.x, 0, z.z)
-        let forward = simd_length(flat) > 0.001 ? simd_normalize(flat) : SIMD3<Float>(0, 0, 1)
-        let up = SIMD3<Float>(0, 1, 0)
-        let right = simd_cross(up, forward)
-        let p = camera.columns.3 - SIMD4<Float>(z.x, z.y, z.z, 0)
-        return simd_float4x4(columns: (SIMD4<Float>(right.x, right.y, right.z, 0), SIMD4<Float>(0, 1, 0, 0), SIMD4<Float>(forward.x, forward.y, forward.z, 0), p))
+    static func facingTransform(camera: simd_float4x4) -> simd_float4x4 {
+        // Preserve camera pitch and roll, placing the plane one metre ahead.
+        var offset = matrix_identity_float4x4
+        offset.columns.3.z = -1
+        return simd_mul(camera, offset)
     }
 
     static func panelGeometry(count: Int, active: Bool = false) -> SCNPlane {
